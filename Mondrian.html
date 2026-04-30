@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mondrian Fractal</title>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #root {
+      width: 100%; height: 100%;
+      background: #0a0a0a;
+      overflow: hidden;
+    }
+
+    /* ── Backdrop blur overlay ── */
+    .backdrop {
+      position: fixed; inset: 0; z-index: 9;
+      background: rgba(0,0,0,0);
+      backdrop-filter: blur(0px);
+      -webkit-backdrop-filter: blur(0px);
+      transition: background 500ms ease, backdrop-filter 500ms ease, -webkit-backdrop-filter 500ms ease;
+      pointer-events: none;
+    }
+    .backdrop.active {
+      background: rgba(0,0,0,0.55);
+      backdrop-filter: blur(3px);
+      -webkit-backdrop-filter: blur(3px);
+      pointer-events: all;
+    }
+
+    /* ── Zoomed panel ── */
+    .zoomed-panel {
+      position: fixed;
+      z-index: 20;
+      overflow: hidden;
+      background: #000;
+      will-change: transform, opacity, left, top, width, height, border-radius;
+      transition:
+        left   480ms cubic-bezier(0.32, 0.72, 0, 1),
+        top    480ms cubic-bezier(0.32, 0.72, 0, 1),
+        width  480ms cubic-bezier(0.32, 0.72, 0, 1),
+        height 480ms cubic-bezier(0.32, 0.72, 0, 1),
+        border-radius 480ms cubic-bezier(0.32, 0.72, 0, 1),
+        box-shadow 480ms ease;
+    }
+    .zoomed-panel.collapsed {
+      border-radius: 2px;
+      box-shadow: none;
+    }
+    .zoomed-panel.expanded {
+      border-radius: 0px;
+      box-shadow:
+        0 0 0 8px #000,
+        0 40px 120px rgba(0,0,0,0.9),
+        0 0 80px rgba(0,0,0,0.5);
+    }
+
+    /* Inner composition fade-in */
+    .inner-fade {
+      position: absolute; inset: 0;
+      opacity: 0;
+      transition: opacity 280ms ease 320ms;
+    }
+    .inner-fade.visible { opacity: 1; }
+
+    /* ── Breadcrumb ── */
+    .breadcrumb {
+      position: fixed;
+      top: 20px; left: 50%;
+      transform: translateX(-50%);
+      z-index: 100;
+      display: flex; align-items: center; gap: 0;
+      background: #000;
+      color: #fff;
+      font-family: 'Courier New', monospace;
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      border: 3px solid #000;
+      overflow: hidden;
+      opacity: 0;
+      transition: opacity 300ms ease;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .breadcrumb.visible { opacity: 1; }
+    .breadcrumb-item {
+      padding: 7px 14px;
+      background: #fff;
+      color: #000;
+      font-weight: 700;
+    }
+    .breadcrumb-item.dim {
+      background: #333;
+      color: #888;
+      font-weight: 400;
+    }
+    .breadcrumb-sep {
+      width: 20px; height: 26px;
+      display: flex; align-items: center; justify-content: center;
+      background: #000;
+      color: #555;
+      font-size: 14px;
+    }
+
+    /* ── Close button ── */
+    .close-btn {
+      position: fixed;
+      top: 20px; right: 24px;
+      z-index: 100;
+      width: 44px; height: 44px;
+      background: #fff;
+      border: 4px solid #000;
+      font-size: 20px;
+      font-weight: 900;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      color: #000;
+      opacity: 0;
+      transform: scale(0.6) rotate(45deg);
+      transition: opacity 300ms ease 100ms, transform 300ms cubic-bezier(0.34,1.56,0.64,1) 100ms;
+      pointer-events: none;
+      font-family: 'Courier New', monospace;
+    }
+    .close-btn.visible {
+      opacity: 1; transform: scale(1) rotate(0deg); pointer-events: all;
+    }
+    .close-btn:hover { background: #FF0000; color: #fff; border-color: #FF0000; }
+    .close-btn:active { transform: scale(0.9); }
+
+    /* ── Depth indicator ── */
+    .depth-dots {
+      position: fixed;
+      bottom: 24px; left: 50%;
+      transform: translateX(-50%);
+      z-index: 100;
+      display: flex; gap: 8px;
+      opacity: 0; transition: opacity 300ms ease;
+      pointer-events: none;
+    }
+    .depth-dots.visible { opacity: 1; }
+    .depth-dot {
+      width: 10px; height: 10px;
+      background: #fff;
+      border: 2px solid #000;
+      transition: background 200ms ease, transform 200ms ease;
+    }
+    .depth-dot.active { background: #FF0000; transform: scale(1.3); }
+    .depth-dot.filled { background: #000; }
+
+    /* ── Hint ── */
+    .hint {
+      position: fixed; bottom: 24px; left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255,255,255,0.35);
+      font-family: 'Courier New', monospace;
+      font-size: 11px; letter-spacing: 0.15em; text-transform: uppercase;
+      pointer-events: none; user-select: none;
+      transition: opacity 400ms ease;
+    }
+
+    /* ── Vignette on root when zoomed ── */
+    .root-vignette {
+      position: fixed; inset: 0; z-index: 8;
+      background: radial-gradient(ellipse at center, transparent 30%, rgba(0,0,0,0.5) 100%);
+      opacity: 0; pointer-events: none;
+      transition: opacity 500ms ease;
+    }
+    .root-vignette.active { opacity: 1; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+// ─────────────────────────────────────────────
+// PALETTE
+// ─────────────────────────────────────────────
+const LINE_COLOR = '#000000';
+const MAX_DEPTH = 5;
+
+// ─────────────────────────────────────────────
+// RNG SEEDÉE
+// ─────────────────────────────────────────────
+function seededRng(seed) {
+  let s = seed ^ 0xDEADBEEF;
+  return () => {
+    s = Math.imul(s ^ (s >>> 16), 0x45d9f3b);
+    s = Math.imul(s ^ (s >>> 16), 0x45d9f3b);
+    s ^= (s >>> 16);
+    return (s >>> 0) / 0xFFFFFFFF;
+  };
+}
+
+// ─────────────────────────────────────────────
+// BSP — Mondrian authentique
+// ─────────────────────────────────────────────
+function bsp(rect, depth, maxSplits, rng) {
+  const minSize = 8;
+  if (depth >= maxSplits) {
+    return [{ ...rect, color: pickColor(rng) }];
+  }
+  const splitProb = depth <= 1 ? 1.0 : depth === 2 ? 0.95 : depth === 3 ? 0.85 : 0.65;
+  if (rng() > splitProb) {
+    return [{ ...rect, color: pickColor(rng) }];
+  }
+
+  const preferH = rect.h > rect.w * 1.2;
+  const preferV = rect.w > rect.h * 1.2;
+  let horizontal;
+  if (preferH) horizontal = true;
+  else if (preferV) horizontal = false;
+  else horizontal = rng() > 0.5;
+
+  const ratio = 0.25 + rng() * 0.5;
+
+  let a, b;
+  if (horizontal) {
+    const split = rect.h * ratio;
+    if (split < minSize || rect.h - split < minSize) {
+      return [{ ...rect, color: pickColor(rng) }];
+    }
+    a = { x: rect.x, y: rect.y,          w: rect.w, h: split };
+    b = { x: rect.x, y: rect.y + split,  w: rect.w, h: rect.h - split };
+  } else {
+    const split = rect.w * ratio;
+    if (split < minSize || rect.w - split < minSize) {
+      return [{ ...rect, color: pickColor(rng) }];
+    }
+    a = { x: rect.x,          y: rect.y, w: split,          h: rect.h };
+    b = { x: rect.x + split,  y: rect.y, w: rect.w - split, h: rect.h };
+  }
+
+  return [
+    ...bsp(a, depth + 1, maxSplits, rng),
+    ...bsp(b, depth + 1, maxSplits, rng),
+  ];
+}
+
+function pickColor(rng) {
+  const r = rng();
+  if (r < 0.58) return '#FFFFFF';
+  if (r < 0.73) return '#FF0000';
+  if (r < 0.87) return '#0047AB';
+  return '#FFD700';
+}
+
+function generateComposition(seed) {
+  const rng = seededRng(seed);
+  const splits = 5 + Math.floor(rng() * 2);
+  return bsp({ x: 0, y: 0, w: 100, h: 100 }, 0, splits, rng);
+}
+
+// ─────────────────────────────────────────────
+// MONDRIAN GRID
+// ─────────────────────────────────────────────
+function MondriGrid({ seed, depth, onCellClick, lineW = 6 }) {
+  const cells = useMemo(() => generateComposition(seed), [seed]);
+  const [hovered, setHovered] = useState(null);
+
+  const half = lineW / 2;
+
+  return (
+    <div style={{
+      position: 'absolute', inset: 0,
+      background: LINE_COLOR,
+    }}>
+      {cells.map((cell, i) => {
+        const isHovered = hovered === i;
+        const canDrill = depth < MAX_DEPTH;
+
+        const style = {
+          position: 'absolute',
+          left:   `calc(${cell.x}% + ${half}px)`,
+          top:    `calc(${cell.y}% + ${half}px)`,
+          width:  `calc(${cell.w}% - ${lineW}px)`,
+          height: `calc(${cell.h}% - ${lineW}px)`,
+          background: cell.color,
+          cursor: canDrill ? 'crosshair' : 'default',
+          overflow: 'hidden',
+        };
+
+        const innerShadow = cell.color !== '#FFFFFF'
+          ? 'inset 0 0 0 1px rgba(0,0,0,0.08)'
+          : 'inset 0 0 0 1px rgba(0,0,0,0.04)';
+
+        return (
+          <div
+            key={i}
+            style={{ ...style, boxShadow: innerShadow }}
+            onMouseEnter={() => canDrill && setHovered(i)}
+            onMouseLeave={() => setHovered(null)}
+            onClick={e => {
+              if (!canDrill) return;
+              e.stopPropagation();
+              onCellClick && onCellClick(cell, i, e.currentTarget, seed);
+            }}
+          >
+            {canDrill && (
+              <div style={{
+                position: 'absolute', inset: 0,
+                background: isHovered
+                  ? (cell.color === '#FFFFFF'
+                    ? 'rgba(0,0,0,0.06)'
+                    : 'rgba(255,255,255,0.12)')
+                  : 'transparent',
+                transition: 'background 200ms ease',
+                pointerEvents: 'none',
+              }} />
+            )}
+            {canDrill && isHovered && (
+              <div style={{
+                position: 'absolute', inset: 0,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                pointerEvents: 'none',
+              }}>
+                <div style={{
+                  width: 24, height: 24,
+                  border: `3px solid ${cell.color === '#FFFFFF' ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.35)'}`,
+                  borderRadius: 0,
+                  opacity: 0.7,
+                }} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────
+// ZOOMED PANEL
+// ─────────────────────────────────────────────
+function ZoomedPanel({ entry, depth, isTop, onCellClick }) {
+  const [expanded, setExpanded] = useState(false);
+  const [innerVisible, setInnerVisible] = useState(false);
+
+  const VW = window.innerWidth;
+  const VH = window.innerHeight;
+  const TW = Math.min(VW * 0.78, 960);
+  const TH = Math.min(VH * 0.78, 700);
+  const TL = (VW - TW) / 2;
+  const TT = (VH - TH) / 2;
+
+  useEffect(() => {
+    setExpanded(false);
+    setInnerVisible(false);
+    const t1 = setTimeout(() => setExpanded(true), 30);
+    const t2 = setTimeout(() => setInnerVisible(true), 250);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [entry.seed]);
+
+  const src = entry.startRect;
+  const lineW = Math.max(3, 6 - depth);
+
+  const pos = expanded
+    ? { left: TL, top: TT, width: TW, height: TH }
+    : { left: src.left, top: src.top, width: src.width, height: src.height };
+
+  return (
+    <div
+      className={`zoomed-panel ${expanded ? 'expanded' : 'collapsed'}`}
+      style={{
+        ...pos,
+        border: `${lineW + 2}px solid ${LINE_COLOR}`,
+        opacity: isTop ? 1 : 0.0,
+        pointerEvents: isTop ? 'all' : 'none',
+        transition: isTop
+          ? 'left 480ms cubic-bezier(0.32,0.72,0,1), top 480ms cubic-bezier(0.32,0.72,0,1), width 480ms cubic-bezier(0.32,0.72,0,1), height 480ms cubic-bezier(0.32,0.72,0,1), box-shadow 480ms ease, border-radius 480ms ease'
+          : 'none',
+      }}
+      onClick={e => e.stopPropagation()}
+    >
+      <div className={`inner-fade ${innerVisible ? 'visible' : ''}`}>
+        <MondriGrid
+          seed={entry.seed}
+          depth={depth}
+          onCellClick={onCellClick}
+          lineW={lineW}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────
+// BREADCRUMB
+// ─────────────────────────────────────────────
+function Breadcrumb({ stack }) {
+  const visible = stack.length > 0;
+  const labels = ['Tableau', ...stack.map((_, i) => `Niveau ${i + 2}`)];
+  return (
+    <div className={`breadcrumb ${visible ? 'visible' : ''}`}>
+      {labels.map((l, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <div className="breadcrumb-sep">›</div>}
+          <div className={`breadcrumb-item ${i < labels.length - 1 ? 'dim' : ''}`}>{l}</div>
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────
+// DEPTH DOTS
+// ─────────────────────────────────────────────
+function DepthDots({ current }) {
+  if (current === 0) return null;
+  return (
+    <div className={`depth-dots ${current > 0 ? 'visible' : ''}`}>
+      {Array.from({ length: MAX_DEPTH }).map((_, i) => (
+        <div
+          key={i}
+          className={`depth-dot ${i === current - 1 ? 'active' : i < current - 1 ? 'filled' : ''}`}
+        />
+      ))}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────
+// APP
+// ─────────────────────────────────────────────
+const ROOT_SEED = 42;
+
+function App() {
+  const [stack, setStack] = useState([]);
+
+  const handleCellClick = useCallback((cell, idx, el, parentSeed) => {
+    const r = el.getBoundingClientRect();
+    const newSeed = (parentSeed * 6271 + idx * 1337 + cell.color.charCodeAt(1)) >>> 0;
+    const newEntry = {
+      seed: newSeed,
+      startRect: { left: r.left, top: r.top, width: r.width, height: r.height },
+    };
+    setStack(s => {
+      if (s.length >= MAX_DEPTH) return s;
+      return [...s, newEntry];
+    });
+  }, []);
+
+  const handleClose = useCallback(() => {
+    setStack(s => s.slice(0, -1));
+  }, []);
+
+  const depth = stack.length;
+
+  return (
+    <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
+
+      {/* ── Root painting ── */}
+      <div style={{
+        position: 'absolute', inset: 0,
+        border: `6px solid ${LINE_COLOR}`,
+      }}>
+        <MondriGrid
+          seed={ROOT_SEED}
+          depth={0}
+          onCellClick={(cell, idx, el) => handleCellClick(cell, idx, el, ROOT_SEED)}
+          lineW={6}
+        />
+      </div>
+
+      {/* ── Vignette ── */}
+      <div className={`root-vignette ${depth > 0 ? 'active' : ''}`} />
+
+      {/* ── Backdrop ── */}
+      <div
+        className={`backdrop ${depth > 0 ? 'active' : ''}`}
+        onClick={handleClose}
+      />
+
+      {/* ── Stack of zoomed panels ── */}
+      {stack.map((entry, i) => (
+        <ZoomedPanel
+          key={entry.seed}
+          entry={entry}
+          depth={i + 1}
+          isTop={i === stack.length - 1}
+          onCellClick={(cell, idx, el) => handleCellClick(cell, idx, el, entry.seed)}
+        />
+      ))}
+
+      {/* ── UI Chrome ── */}
+      <Breadcrumb stack={stack} />
+      <DepthDots current={depth} />
+
+      <button
+        className={`close-btn ${depth > 0 ? 'visible' : ''}`}
+        onClick={handleClose}
+      >×</button>
+
+      {/* ── Hint ── */}
+      <div className="hint" style={{ opacity: depth > 0 ? 0 : 1 }}>
+        Cliquez sur une cellule pour explorer
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
